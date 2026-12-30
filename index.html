@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f7a55">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Daily streaks</title>
+<meta name="claude:search" content="A habit and daily streak tracker. Add things you want to do every day, tick them off, see current and best streaks, and remove them. Also called a habit tracker or chain calendar.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap">
+<style>
+/* layout: one column, today summary, add bar, habit list */
+:root{--bg:#f3f6f4;--card:#fff;--fg:#14231d;--mute:#52685e;--line:#d5e0da;--go:#0f7a55;--on:#fff;--hot:#b4540a}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1714;--card:#18231f;--fg:#e8f1ec;--mute:#9db3a8;--line:#2c3d35;--go:#43c592;--on:#08150f;--hot:#f4a04e;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1714;--card:#18231f;--fg:#e8f1ec;--mute:#9db3a8;--line:#2c3d35;--go:#43c592;--on:#08150f;--hot:#f4a04e;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 Inter,system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+main{max-width:520px;margin:0 auto;padding-block:28px 48px;display:flex;flex-direction:column;gap:16px}
+h1{font:700 30px/1.15 "Space Grotesk",system-ui,sans-serif;margin:0}
+p{margin:0}.mute{color:var(--mute)}
+form{display:flex;gap:8px}
+input{flex:1;min-width:0;font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 12px}
+button{font:inherit;cursor:pointer;color:var(--fg);background:none;border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+button:disabled{opacity:.5;cursor:default}
+.primary,.tick[aria-pressed=true],.day[aria-pressed=true]{background:var(--go);border-color:var(--go);color:var(--on)}
+:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+li{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.top{display:flex;gap:12px;align-items:center}
+.tick{width:44px;height:44px;flex:none;border-radius:50%;font-size:20px;border:2px solid var(--go)}
+.name{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:600}
+.name small{display:block;font-weight:400;color:var(--mute)}
+.count{font:700 30px "Space Grotesk",system-ui,sans-serif;color:var(--hot);text-align:center;line-height:1;font-variant-numeric:tabular-nums}
+.count small{display:block;font:400 12px Inter,system-ui,sans-serif;color:var(--mute);margin-top:4px}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.day{padding:4px 0;font-size:12px;line-height:1.4}
+.foot{display:flex;justify-content:flex-end;gap:8px}
+.foot button{font-size:13px;padding:4px 10px;color:var(--mute)}
+</style>
+<main>
+  <header><h1>Daily streaks</h1><p class="mute" id="summary">Loading your list…</p></header>
+  <form id="add"><input id="new" maxlength="80" placeholder="e.g. Solve 2 maths problems" aria-label="New daily task" autocomplete="off"><button class="primary" id="addbtn" disabled>Add</button></form>
+  <p class="mute" id="msg" role="status" hidden></p>
+  <ul id="list"></ul>
+  <p class="mute">Tap the circle when you finish today. Tap a date to fix a day you forgot to mark.</p>
+</main>
+<script>
+(()=>{
+const $=id=>document.getElementById(id), KEY="streaks-v1";
+let habits={}, col=null, ready=false, confirmId=null;
+const queue={};
+const key=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const ago=n=>{const d=new Date();d.setHours(12,0,0,0);d.setDate(d.getDate()-n);return d};
+const say=t=>{$("msg").textContent=t;$("msg").hidden=!t};
+function current(done){let i=done[key(ago(0))]?0:1,n=0;while(done[key(ago(i))]){n++;i++}return n}
+function best(done){let top=0,run=0,prev=null;for(const k of Object.keys(done).sort()){const t=Date.parse(k);run=prev!==null&&t-prev===864e5?run+1:1;prev=t;top=Math.max(top,run)}return top}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+function btn(cls,text,label,fn,id){const b=el("button",cls,text);b.type="button";b.id=id;b.setAttribute("aria-label",label);b.onclick=fn;return b}
+function save(id){
+  const h=habits[id];
+  if(!col){try{localStorage.setItem(KEY,JSON.stringify(habits))}catch(e){say("This browser is blocking storage, so changes will be lost when you close the page.")}return}
+  const data=h?JSON.parse(JSON.stringify(h)):null;
+  queue[id]=(queue[id]||Promise.resolve()).then(()=>data?col.doc(id).set(data):col.doc(id).delete())
+    .then(()=>say("")).catch(()=>say("That change didn't save. Check your connection and try again."));
+}
+function toggle(id,k){const h=habits[id],done={...h.done};if(done[k])delete done[k];else done[k]=true;habits[id]={...h,done};render();save(id)}
+function render(){
+  if(!ready)return;
+  const focus=document.activeElement&&document.activeElement.id;
+  const ids=Object.keys(habits).sort((a,b)=>habits[a].created-habits[b].created), today=key(ago(0));
+  const n=ids.filter(i=>habits[i].done[today]).length;
+  $("summary").textContent=ids.length?n+" of "+ids.length+" done today"+(n===ids.length?". All clear!":""):"Nothing here yet. Add the first thing you want to do every day.";
+  $("list").replaceChildren(...ids.map(id=>{
+    const h=habits[id],li=el("li"),top=el("div","top"),done=!!h.done[today],c=current(h.done);
+    const tick=btn("tick",done?"✓":"",(done?"Unmark ":"Mark done: ")+h.name,()=>toggle(id,today),"t"+id);tick.setAttribute("aria-pressed",done);
+    const name=el("div","name",h.name);name.append(el("small","","Best: "+best(h.done)+(best(h.done)===1?" day":" days")));
+    const count=el("div","count",c);count.append(el("small","",c===1?"day streak":"days streak"));
+    top.append(tick,name,count);
+    const week=el("div","week");
+    for(let i=6;i>=0;i--){const d=ago(i),k=key(d),b=btn("day","",h.name+", "+d.toDateString(),()=>toggle(id,k),"d"+id+k);
+      b.append(d.toLocaleDateString(undefined,{weekday:"narrow"}),el("br"),String(d.getDate()));b.setAttribute("aria-pressed",!!h.done[k]);week.append(b)}
+    const foot=el("div","foot");
+    if(confirmId===id)foot.append(btn("","Delete with its history","Confirm delete "+h.name,()=>{delete habits[id];confirmId=null;render();save(id)},"y"+id),btn("","Keep","Keep "+h.name,()=>{confirmId=null;render()},"n"+id));
+    else foot.append(btn("","Remove","Remove "+h.name,()=>{confirmId=id;render()},"r"+id));
+    li.append(top,week,foot);return li;
+  }));
+  if(focus&&$(focus))$(focus).focus();
+}
+$("add").onsubmit=e=>{e.preventDefault();const name=$("new").value.trim();if(!name||!ready)return;
+  const id="h"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+  habits[id]={name,created:Date.now(),done:{}};$("new").value="";render();save(id)};
+function start(){ready=true;$("addbtn").disabled=false;render()}
+function local(){try{habits=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}say("");start()}
+async function boot(){
+  if(!window.claude)return local();
+  const [db,user]=await Promise.all([claude.use("db"),claude.use("user")]);
+  const uid=user&&await user.id();
+  if(!db||!uid)return local();
+  col=db.collection("data/users/"+uid);
+  const slow=setTimeout(()=>say("Can't reach your saved list yet. Still trying."),10000);
+  col.onSnapshot(s=>{
+    if(!ready&&s.metadata.fromCache&&s.empty)return;
+    if(!s.metadata.fromCache){clearTimeout(slow);say("")}
+    habits={};s.docs.forEach(d=>{const v=d.data();habits[d.id]={name:String(v.name),created:v.created||0,done:{...v.done}}});
+    start();
+  },()=>{clearTimeout(slow);say("Couldn't load your saved list. Reload the page to try again.");$("summary").textContent=""});
+}
+boot();
+let day=key(new Date());setInterval(()=>{if(key(new Date())!==day){day=key(new Date());render()}},30000);
+})();
+</script>
+<script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");</script>
+</html>
